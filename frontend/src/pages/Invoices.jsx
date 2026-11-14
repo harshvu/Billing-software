@@ -46,6 +46,11 @@ export default function Invoices({ mode = 'proforma' }) {
     }
   };
 
+  // Proformas that already have a Tax Invoice: Proforma number -> Tax Invoice number.
+  const taxByProforma = new Map(
+    invoices.filter((inv) => inv.invoice_type === 'tax' && inv.proforma_number).map((inv) => [inv.proforma_number, inv.invoice_number])
+  );
+
   const inThisMenu = invoices.filter((inv) => (isTaxMode ? inv.invoice_type !== 'proforma' : inv.invoice_type === 'proforma'));
   const filtered = inThisMenu.filter((inv) =>
     inv.invoice_number.toLowerCase().includes(search.toLowerCase()) ||
@@ -104,6 +109,11 @@ export default function Invoices({ mode = 'proforma' }) {
                       <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${TYPE_STYLES[inv.invoice_type] || TYPE_STYLES.proforma}`}>
                         {TYPE_LABELS[inv.invoice_type] || inv.invoice_type}
                       </span>
+                      {!isTaxMode && taxByProforma.has(inv.invoice_number) && (
+                        <span title={`Tax Invoice ${taxByProforma.get(inv.invoice_number)}`} className="ml-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-100 text-purple-700">
+                          Tax generated
+                        </span>
+                      )}
                     </td>
                     <td className="px-5 py-3">{inv.client_name}</td>
                     <td className="px-5 py-3">{new Date(inv.invoice_date).toLocaleDateString('en-IN')}</td>

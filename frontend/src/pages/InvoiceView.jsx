@@ -18,26 +18,34 @@ export default function InvoiceView() {
   const canDownload = hasPermission(user, 'invoices', 'download');
   const canEdit = hasPermission(user, 'invoices', 'edit');
   const [invoice, setInvoice] = useState(null);
+  // For a Proforma: the Tax Invoice already generated from it, if any ({ id, invoice_number }).
+  const [taxInvoice, setTaxInvoice] = useState(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [converting, setConverting] = useState(false);
   const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
-    api.get(`/invoices/${id}`).then((res) => setInvoice(res.data.invoice)).finally(() => setLoading(false));
+    setLoading(true);
+    api.get(`/invoices/${id}`)
+      .then((res) => {
+        setInvoice(res.data.invoice);
+        setTaxInvoice(res.data.taxInvoice || null);
+      })
+      .finally(() => setLoading(false));
   }, [id]);
 
   const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   const handleConvertToTax = async () => {
-    if (!window.confirm('Convert this Proforma Invoice into a Tax Invoice? It will receive the next bill number (e.g. 26-27/001). This cannot be undone.')) return;
+    if (!window.confirm('Generate a Tax Invoice from this Proforma? It gets the next bill number (e.g. 26-27/001) and today\'s date. This Proforma stays as it is.')) return;
     setConverting(true);
     try {
       const res = await api.put(`/invoices/${id}/convert-to-tax`);
-      setInvoice(res.data.invoice);
-      toast.success('Invoice converted to Tax Invoice.');
+      toast.success(`Tax Invoice ${res.data.invoice.invoice_number} generated.`);
+      navigate(`/invoices/${res.data.invoice.id}`);
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to convert invoice.');
+      toast.error(err.response?.data?.message || 'Failed to generate Tax Invoice.');
     } finally {
       setConverting(false);
     }
@@ -99,9 +107,15 @@ export default function InvoiceView() {
               </Link>
             )}
             {(isAdmin || canConvertToTax) && invoice.invoice_type === 'proforma' && (
-              <button onClick={handleConvertToTax} disabled={converting} className="bg-gold hover:brightness-95 transition text-navy font-semibold text-sm px-6 py-2.5 rounded-lg shadow disabled:opacity-60">
-                {converting ? 'Converting...' : '🧾 Generate Tax Invoice'}
-              </button>
+              taxInvoice ? (
+                <Link to={`/invoices/${taxInvoice.id}`} className="bg-purple-100 hover:bg-purple-200 transition text-purple-800 font-semibold text-sm px-6 py-2.5 rounded-lg shadow">
+                  🧾 Tax Invoice {taxInvoice.invoice_number} generated
+                </Link>
+              ) : (
+                <button onClick={handleConvertToTax} disabled={converting} className="bg-gold hover:brightness-95 transition text-navy font-semibold text-sm px-6 py-2.5 rounded-lg shadow disabled:opacity-60">
+                  {converting ? 'Generating...' : '🧾 Generate Tax Invoice'}
+                </button>
+              )
             )}
             {(isAdmin || canGenerateInvoice) && (invoice.invoice_type === 'proforma' || invoice.invoice_type === 'tax') && (
               <button onClick={handleGenerateInvoice} disabled={generating} className="bg-green-600 hover:bg-green-700 transition text-white font-semibold text-sm px-6 py-2.5 rounded-lg shadow disabled:opacity-60">

@@ -4,6 +4,7 @@ const { generateBillNumber, generateProformaNumber } = require('../utils/generat
 const { generateInvoicePDF } = require('../utils/pdfGenerator');
 const { inScope } = require('../middleware/scope');
 const { DEFAULT_HSN } = require('../constants/invoice');
+const { indianDateString } = require('../utils/indianDate');
 
 
 function computeTotals(items, applyGst, gstRate) {
@@ -173,9 +174,11 @@ exports.listInvoices = async (req, res) => {
       : req.user.role === 'project_manager'
         ? { generated_by_id: { [Op.in]: req.user.managedIds } }
         : { generated_by_id: req.user.id };
+    // Newest first by the time the record was created (then by id), so an invoice that was
+    // restored later with an older creation time still sits in its original place.
     const invoices = await Invoice.findAll({
       where,
-      order: [['id', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       include: [{ model: InvoiceItem, as: 'items' }],
     });
     return res.json({ success: true, invoices });
@@ -195,7 +198,17 @@ exports.getInvoice = async (req, res) => {
     if (!inScope(invoice.generated_by_id, req.user)) {
       return res.status(403).json({ success: false, message: 'You do not have access to this invoice.' });
     }
-    return res.json({ success: true, invoice });
+
+    // For a Proforma: tell the page whether a Tax Invoice was already generated from it.
+    let taxInvoice = null;
+    if (invoice.invoice_type === 'proforma') {
+      const tax = await Invoice.findOne({
+        where: { invoice_type: 'tax', proforma_number: invoice.invoice_number },
+        attributes: ['id', 'invoice_number'],
+      });
+      if (tax) taxInvoice = { id: tax.id, invoice_number: tax.invoice_number };
+    }
+    return res.json({ success: true, invoice, taxInvoice });
   } catch (err) {
     console.error('Get invoice error:', err);
     return res.status(500).json({ success: false, message: 'Server error while fetching invoice.' });
@@ -235,47 +248,83 @@ exports.downloadInvoicePDF = async (req, res) => {
 };
 
 // PUT /api/invoices/:id/convert-to-tax  (admin, or PM/employee granted the permission, within their scope)
+// "Generate Tax Invoice" from a Proforma. This creates a NEW Tax Invoice: the next bill number
+// (e.g. 26-27/001), dated today in India, with the Proforma's client, GST and line items
+// copied across. The Proforma itself is left exactly as it was and stays in the Proforma list.
+// The Tax Invoice remembers the Proforma's number, which is how a second Tax Invoice for the
+// same Proforma is refused.
 exports.convertToTaxInvoice = async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const invoice = await Invoice.findByPk(req.params.id);
-    if (!invoice) {
+    const source = await Invoice.findByPk(req.params.id, { include: [{ model: InvoiceItem, as: 'items' }] });
+    if (!source) {
       await t.rollback();
       return res.status(404).json({ success: false, message: 'Invoice not found.' });
     }
-    if (!inScope(invoice.generated_by_id, req.user)) {
+    if (!inScope(source.generated_by_id, req.user)) {
       await t.rollback();
       return res.status(403).json({ success: false, message: 'You do not have access to this invoice.' });
     }
-    if (invoice.invoice_type === 'tax') {
+    if (source.invoice_type === 'tax') {
       await t.rollback();
       return res.status(400).json({ success: false, message: 'This invoice is already a Tax Invoice.' });
     }
-    if (invoice.invoice_type !== 'proforma') {
+    if (source.invoice_type !== 'proforma') {
       await t.rollback();
       return res.status(400).json({ success: false, message: 'Only a Proforma Invoice can be converted to a Tax Invoice.' });
     }
-    // The Tax Invoice takes the next number in the bill series (e.g. 26-27/001). The
-    // Proforma's own INV- number is kept as a reference so it is never lost.
-    invoice.proforma_number = invoice.invoice_number;
-    invoice.invoice_number = await generateBillNumber();
-    invoice.invoice_type = 'tax';
-    await invoice.save({ transaction: t });
 
-    // Lines of an older Proforma may have been saved without an HSN. Save the default HSN
-    // on them now so the Tax Invoice carries it. Lines that already have an HSN are not touched.
-    await InvoiceItem.update(
-      { hsn: DEFAULT_HSN },
-      { where: { invoice_id: invoice.id, [Op.or]: [{ hsn: null }, { hsn: '' }] }, transaction: t },
-    );
+    const existingTax = await Invoice.findOne({
+      where: { invoice_type: 'tax', proforma_number: source.invoice_number },
+      transaction: t,
+    });
+    if (existingTax) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: `Tax Invoice ${existingTax.invoice_number} has already been generated from this Proforma.` });
+    }
+
+    const invoice = await Invoice.create({
+      invoice_number: await generateBillNumber(),
+      invoice_type: 'tax',
+      proforma_number: source.invoice_number,
+      invoice_date: indianDateString(),
+      branch: source.branch,
+      client_name: source.client_name,
+      client_address: source.client_address,
+      client_phone: source.client_phone,
+      client_gstin: source.client_gstin,
+      client_state: source.client_state,
+      apply_gst: source.apply_gst,
+      gst_rate: source.gst_rate,
+      gst_type: source.gst_type,
+      sub_total: source.sub_total,
+      gst_amount: source.gst_amount,
+      grand_total: source.grand_total,
+      remarks: source.remarks,
+      generated_by_id: source.generated_by_id,
+      generated_by_name: source.generated_by_name,
+    }, { transaction: t });
+
+    // Lines of an older Proforma may have been saved without an HSN. The Tax Invoice gets the
+    // default HSN for those; lines that already have an HSN keep it.
+    const lines = [...source.items].sort((a, b) => a.s_no - b.s_no);
+    await InvoiceItem.bulkCreate(lines.map((it) => ({
+      invoice_id: invoice.id,
+      s_no: it.s_no,
+      particulars: it.particulars,
+      hsn: it.hsn || DEFAULT_HSN,
+      qty: it.qty,
+      rate: it.rate,
+      amount: it.amount,
+    })), { transaction: t });
     await t.commit();
 
     const fullInvoice = await Invoice.findByPk(invoice.id, { include: [{ model: InvoiceItem, as: 'items' }] });
-    return res.json({ success: true, message: `Invoice converted to Tax Invoice ${fullInvoice.invoice_number}.`, invoice: fullInvoice });
+    return res.status(201).json({ success: true, message: `Tax Invoice ${fullInvoice.invoice_number} generated.`, invoice: fullInvoice });
   } catch (err) {
     await t.rollback();
     console.error('Convert to tax invoice error:', err);
-    return res.status(500).json({ success: false, message: 'Server error while converting invoice.' });
+    return res.status(500).json({ success: false, message: 'Server error while generating Tax Invoice.' });
   }
 };
 
