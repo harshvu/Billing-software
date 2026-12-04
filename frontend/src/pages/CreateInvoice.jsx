@@ -8,7 +8,7 @@ import toast from 'react-hot-toast';
 import api from '../api/axios';
 import Navbar from '../components/Navbar';
 import { INDIAN_STATES } from '../constants/indianStates';
-import { DEFAULT_HSN } from '../constants/invoice';
+import { DEFAULT_HSN, gstTypeForState } from '../constants/invoice';
 
 const emptyItem = () => ({ particulars: '', hsn: DEFAULT_HSN, qty: 1, rate: 0 });
 const firstItem = () => ({ particulars: 'Consulting Charges', hsn: DEFAULT_HSN, qty: 1, rate: 0 });
@@ -36,8 +36,6 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
 
   const [applyGst, setApplyGst] = useState(true);
   const [gstState, setGstState] = useState('');
-  // New invoices always use CGST + SGST. An old invoice that was saved as IGST keeps it when edited.
-  const [gstType, setGstType] = useState('cgst_sgst');
   const [ownGstRate, setOwnGstRate] = useState(null);
 
   const [items, setItems] = useState([firstItem()]);
@@ -66,7 +64,6 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
       setClientGstin(inv.client_gstin || '');
       setApplyGst(!!inv.apply_gst);
       setGstState(inv.client_state || '');
-      setGstType(inv.gst_type === 'igst' ? 'igst' : 'cgst_sgst');
       setOwnGstRate(Number(inv.gst_rate) > 0 ? Number(inv.gst_rate) : null);
       setRemarks(inv.remarks || '');
       const lines = [...(inv.items || [])].sort((a, b) => a.s_no - b.s_no);
@@ -93,10 +90,24 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
   const gstAmount = applyGst ? +(subTotal * (gstRate / 100)).toFixed(2) : 0;
   const grandTotal = +(subTotal + gstAmount).toFixed(2);
 
+  // GST type follows the client state: Gujarat -> CGST + SGST, any other state -> IGST.
+  // A saved invoice being edited keeps its own GST type until its state is changed
+  // (or GST is switched on). The server applies the same rule when saving.
+  const savedState = loadedInvoice?.client_state || '';
+  const applyRule = !editing || gstState !== savedState || (applyGst && !loadedInvoice?.apply_gst);
+  const gstType = applyRule
+    ? (gstState ? gstTypeForState(gstState) : null)
+    : (loadedInvoice?.gst_type === 'igst' ? 'igst' : 'cgst_sgst');
+  const stateRequired = !editing || !!savedState || !loadedInvoice?.apply_gst;
+  let gstLabel = `GST (${gstRate}%)`;
+  if (gstType === 'igst') gstLabel = `IGST (${gstRate}%)`;
+  if (gstType === 'cgst_sgst') gstLabel = `CGST + SGST (${gstRate}%)`;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!clientName.trim()) return toast.error('Client name is required.');
     if (items.some((it) => !it.particulars.trim())) return toast.error('Every line item needs a description.');
+    if (applyGst && !gstState && stateRequired) return toast.error('Please select the client state.');
 
     setSaving(true);
     try {
@@ -110,7 +121,6 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
         client_state: gstState,
         apply_gst: applyGst,
         gst_rate: gstRate,
-        gst_type: gstType,
         remarks,
         items,
       };
@@ -204,12 +214,12 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
               </label>
               {applyGst && (
                 <div className="grid grid-cols-2 gap-2">
-                  <select value={gstState} onChange={(e) => setGstState(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-2 text-sm">
+                  <select required={stateRequired} value={gstState} onChange={(e) => setGstState(e.target.value)} className="border border-gray-300 rounded-lg px-3 py-2 text-sm">
                     <option value="">-- Select State for GST --</option>
                     {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
                   </select>
                   <div className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 text-gray-700 font-semibold flex items-center">
-                    {gstType === 'igst' ? 'IGST' : 'CGST + SGST'} ({gstRate}%)
+                    {gstType ? gstLabel : 'Select state to apply GST'}
                   </div>
                 </div>
               )}
@@ -284,7 +294,7 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
             </div>
             {applyGst && (
               <div className="flex justify-between text-sm py-2 border-b border-gray-100">
-                <span>{gstType === 'igst' ? `IGST (${gstRate}%)` : `CGST + SGST (${gstRate}%)`}</span><span className="font-semibold">{fmt(gstAmount)}</span>
+                <span>{gstLabel}</span><span className="font-semibold">{fmt(gstAmount)}</span>
               </div>
             )}
             <div className="flex justify-between items-center bg-navy text-white rounded-lg px-4 py-3 mt-3">

@@ -3,7 +3,7 @@ const { sequelize, Invoice, InvoiceItem, CompanySetting, User } = require('../mo
 const { generateBillNumber, generateProformaNumber } = require('../utils/generateInvoiceNumber');
 const { generateInvoicePDF } = require('../utils/pdfGenerator');
 const { inScope } = require('../middleware/scope');
-const { DEFAULT_HSN } = require('../constants/invoice');
+const { DEFAULT_HSN, gstTypeForState } = require('../constants/invoice');
 const { indianDateString } = require('../utils/indianDate');
 
 
@@ -54,6 +54,11 @@ function makeCreateHandler(invoiceType) {
         await t.rollback();
         return res.status(400).json({ success: false, message: problem });
       }
+      const clientState = String(body.client_state || '').trim();
+      if (body.apply_gst && !clientState) {
+        await t.rollback();
+        return res.status(400).json({ success: false, message: 'Please select the client state, so the correct GST can be applied.' });
+      }
 
       const invoiceNumber = invoiceType === 'tax' ? await generateBillNumber() : await generateProformaNumber();
       const rate = body.apply_gst ? (body.gst_rate || 18) : 0;
@@ -72,7 +77,7 @@ function makeCreateHandler(invoiceType) {
         client_state: body.client_state,
         apply_gst: !!body.apply_gst,
         gst_rate: rate,
-        gst_type: body.gst_type || 'cgst_sgst',
+        gst_type: clientState ? gstTypeForState(clientState) : 'cgst_sgst',
         sub_total: subTotal,
         gst_amount: gstAmount,
         grand_total: grandTotal,
@@ -127,6 +132,16 @@ exports.updateInvoice = async (req, res) => {
       return res.status(400).json({ success: false, message: problem });
     }
 
+    // A saved invoice keeps its GST type. The state rule is applied again only when the
+    // client state is changed, or GST is switched on for an invoice that had none.
+    const savedState = String(invoice.client_state || '').trim();
+    const newState = body.client_state === undefined ? savedState : String(body.client_state || '').trim();
+    const applyRule = newState !== savedState || (!!body.apply_gst && !invoice.apply_gst);
+    if (body.apply_gst && applyRule && !newState) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: 'Please select the client state, so the correct GST can be applied.' });
+    }
+
     const rate = body.apply_gst ? (body.gst_rate || 18) : 0;
     const itemRows = normalizeItems(body.items);
     const { subTotal, gstAmount, grandTotal } = computeTotals(itemRows, body.apply_gst, rate);
@@ -147,7 +162,7 @@ exports.updateInvoice = async (req, res) => {
       ...changes,
       apply_gst: !!body.apply_gst,
       gst_rate: rate,
-      gst_type: body.gst_type || invoice.gst_type,
+      gst_type: applyRule && newState ? gstTypeForState(newState) : invoice.gst_type,
       sub_total: subTotal,
       gst_amount: gstAmount,
       grand_total: grandTotal,
@@ -283,6 +298,13 @@ exports.convertToTaxInvoice = async (req, res) => {
       return res.status(400).json({ success: false, message: `Tax Invoice ${existingTax.invoice_number} has already been generated from this Proforma.` });
     }
 
+    // The new Tax Invoice follows the state rule, even if the older Proforma was saved differently.
+    const clientState = String(source.client_state || '').trim();
+    if (source.apply_gst && !clientState) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: 'This Proforma has no client state. Edit it and select the state, then generate the Tax Invoice.' });
+    }
+
     const invoice = await Invoice.create({
       invoice_number: await generateBillNumber(),
       invoice_type: 'tax',
@@ -296,7 +318,7 @@ exports.convertToTaxInvoice = async (req, res) => {
       client_state: source.client_state,
       apply_gst: source.apply_gst,
       gst_rate: source.gst_rate,
-      gst_type: source.gst_type,
+      gst_type: clientState ? gstTypeForState(clientState) : source.gst_type,
       sub_total: source.sub_total,
       gst_amount: source.gst_amount,
       grand_total: source.grand_total,
