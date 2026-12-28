@@ -350,7 +350,8 @@ exports.convertToTaxInvoice = async (req, res) => {
 // Creates a NEW, separate Invoice record (its own id + next number in the bill series) that
 // mirrors this invoice's client/items/amounts but displays GST as a single
 // inclusive Sub-Total with an "18% GST is applicable" note, instead of a broken-out
-// GST line. The source invoice (Proforma or Tax) is left completely untouched.
+// GST line. The new bill is dated today (India time). The source invoice (Proforma or Tax)
+// is left completely untouched.
 exports.generateSimpleInvoice = async (req, res) => {
   const t = await sequelize.transaction();
   try {
@@ -373,7 +374,7 @@ exports.generateSimpleInvoice = async (req, res) => {
     const invoice = await Invoice.create({
       invoice_number: invoiceNumber,
       invoice_type: 'simple',
-      invoice_date: source.invoice_date,
+      invoice_date: indianDateString(),
       branch: source.branch,
       client_name: source.client_name,
       client_address: source.client_address,
