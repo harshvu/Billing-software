@@ -101,7 +101,7 @@ export default function InvoiceView() {
             <Link to="/tax-invoices" className="text-navy text-sm font-semibold hover:underline">← Back to Tax Invoices</Link>
           )}
           <div className="flex gap-3">
-            {canEdit && invoice.invoice_type !== 'simple' && (
+            {canEdit && (
               <Link to={`/invoices/${id}/edit`} className="bg-blue-600 hover:bg-blue-700 transition text-white font-semibold text-sm px-6 py-2.5 rounded-lg shadow">
                 ✎ Edit
               </Link>

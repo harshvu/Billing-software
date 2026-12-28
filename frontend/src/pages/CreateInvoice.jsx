@@ -1,7 +1,7 @@
 // Invoice form. One screen used in three ways:
 //   <CreateInvoice kind="proforma" />   create a Proforma Invoice (number INV-...)
 //   <CreateInvoice kind="tax" />        create a Tax Invoice directly, no Proforma needed (number 26-27/...)
-//   <CreateInvoice editing />           edit an existing Proforma or Tax Invoice (number never changes)
+//   <CreateInvoice editing />           edit a Proforma, Tax Invoice or "Generate Invoice" bill (number never changes)
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -24,7 +24,8 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
   // When editing, the kind comes from the saved invoice; otherwise from the menu used.
   const invoiceKind = editing ? (loadedInvoice?.invoice_type || 'proforma') : kind;
   const isTax = invoiceKind === 'tax';
-  const kindLabel = isTax ? 'Tax Invoice' : 'Proforma Invoice';
+  const isBill = invoiceKind === 'simple'; // made with "Generate Invoice"
+  const kindLabel = isTax ? 'Tax Invoice' : isBill ? 'Invoice' : 'Proforma Invoice';
 
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [branch, setBranch] = useState('Vadodara');
@@ -50,11 +51,6 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
     if (!editing) return;
     api.get(`/invoices/${id}`).then((res) => {
       const inv = res.data.invoice;
-      if (inv.invoice_type === 'simple') {
-        toast.error('Generate Invoice bills cannot be edited.');
-        navigate(`/invoices/${id}`);
-        return;
-      }
       setLoadedInvoice(inv);
       setInvoiceDate(String(inv.invoice_date).slice(0, 10));
       setBranch(inv.branch || '');
@@ -146,7 +142,7 @@ export default function CreateInvoice({ kind = 'proforma', editing = false }) {
     return <div className="min-h-screen bg-gray-100"><Navbar /><div className="p-8 text-gray-500 text-sm">Loading...</div></div>;
   }
 
-  const listPath = isTax ? '/tax-invoices' : '/invoices';
+  const listPath = isTax || isBill ? '/tax-invoices' : '/invoices';
 
   return (
     <div className="min-h-screen bg-gray-100 pb-16">

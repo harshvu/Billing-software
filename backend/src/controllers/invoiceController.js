@@ -106,7 +106,7 @@ exports.createInvoice = makeCreateHandler('proforma');
 exports.createTaxInvoice = makeCreateHandler('tax');
 
 // PUT /api/invoices/:id  (admin, or PM/employee granted "edit", within their scope)
-// Edits a Proforma or Tax Invoice. The invoice number, type and creator never change.
+// Edits a Proforma, Tax Invoice or "Generate Invoice" bill. The invoice number, type and creator never change.
 // Totals are recalculated here, and the line items are replaced with the edited list.
 exports.updateInvoice = async (req, res) => {
   const t = await sequelize.transaction();
@@ -119,10 +119,6 @@ exports.updateInvoice = async (req, res) => {
     if (!inScope(invoice.generated_by_id, req.user)) {
       await t.rollback();
       return res.status(403).json({ success: false, message: 'You do not have access to this invoice.' });
-    }
-    if (invoice.invoice_type === 'simple') {
-      await t.rollback();
-      return res.status(400).json({ success: false, message: 'Generate Invoice bills cannot be edited.' });
     }
 
     const body = req.body;

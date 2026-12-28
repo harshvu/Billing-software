@@ -121,7 +121,7 @@ export default function Invoices({ mode = 'proforma' }) {
                     {!isTaxMode && <td className="px-5 py-3">{inv.generated_by_name}</td>}
                     <td className="px-5 py-3 text-right whitespace-nowrap">
                       <Link to={`/invoices/${inv.id}`} className="text-navy font-semibold hover:underline">View</Link>
-                      {canEdit && inv.invoice_type !== 'simple' && (
+                      {canEdit && (
                         <Link to={`/invoices/${inv.id}/edit`} className="text-blue-600 font-semibold hover:underline ml-4">Edit</Link>
                       )}
                       {canDelete && (
